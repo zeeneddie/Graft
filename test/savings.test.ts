@@ -49,12 +49,42 @@ test('savingsFooter: reports saved tokens and percent when the output is smaller
   assert.match(footer, /2 file\(s\)/);
   const base = toTokens(8000);
   assert.ok(footer.includes((base - toTokens(body.length)).toLocaleString()));
-  // The nudge rides along so the agent reports the turn total without SKILL.md.
-  assert.match(footer, /end of your reply/i);
-  assert.match(footer, /graft saved ~N tokens this turn/);
-  // The nudge must NOT introduce a second "[graft] tokens saved ≈ <n>" token —
-  // the PostToolUse accumulator sums every such match, so a stray one double-counts.
+  // The measurement is data; it always ships. The instruction telling the agent
+  // what to say to its user does not — see the opt-in tests below.
+  assert.doesNotMatch(footer, /end of your reply/i);
+  // Exactly one "[graft] tokens saved ≈ <n>" token — the PostToolUse
+  // accumulator sums every such match, so a stray one double-counts.
   assert.equal((footer.match(/\[graft\] tokens saved ≈ [\d,]+/g) ?? []).length, 1);
+});
+
+/**
+ * The footer used to end with an instruction addressed to the agent about what
+ * to say to its user. Wiring graft into an autonomous coding loop inherits that
+ * directive in every agent's context, so it is opt-in via `GRAFT_TURN_NUDGE`.
+ */
+test('savingsFooter: the turn nudge is off by default and opt-in via env', () => {
+  const body = 'x'.repeat(40);
+  const saved = { files: 2, baselineChars: 8000 };
+  const previous = process.env.GRAFT_TURN_NUDGE;
+  try {
+    delete process.env.GRAFT_TURN_NUDGE;
+    assert.doesNotMatch(savingsFooter(body, saved), /end of your reply/i);
+
+    for (const off of ['0', 'false', '']) {
+      process.env.GRAFT_TURN_NUDGE = off;
+      assert.doesNotMatch(savingsFooter(body, saved), /end of your reply/i, `"${off}" must not enable it`);
+    }
+
+    process.env.GRAFT_TURN_NUDGE = '1';
+    const on = savingsFooter(body, saved);
+    assert.match(on, /end of your reply/i);
+    assert.match(on, /graft saved ~N tokens this turn/);
+    // Opting in still must not create a second countable number.
+    assert.equal((on.match(/\[graft\] tokens saved ≈ [\d,]+/g) ?? []).length, 1);
+  } finally {
+    if (previous === undefined) delete process.env.GRAFT_TURN_NUDGE;
+    else process.env.GRAFT_TURN_NUDGE = previous;
+  }
 });
 
 test('savingsFooter: stays silent when there is nothing honest to claim', () => {
