@@ -45,7 +45,11 @@ export function hitLine(direction: Direction, hit: EdgeHit, showDepth: boolean):
   const arrow = ARROW[direction];
   const depthTag = showDepth ? ` [depth ${hit.depth}]` : "";
   const label = hit.node ? `${hit.node.name} (${hit.node.path}:${hit.node.span})` : `${hit.id} (unresolved import)`;
-  return `  ${hit.relation} ${arrow} ${label}${depthTag}`;
+  // An ambiguous edge is one of several same-named candidates. Say so on the
+  // line itself: unlabelled, it reads exactly like a resolved call, which is
+  // the failure this label exists to prevent.
+  const ambiguousTag = hit.confidence === "ambiguous" ? " [ambiguous — one of several same-named candidates]" : "";
+  return `  ${hit.relation} ${arrow} ${label}${depthTag}${ambiguousTag}`;
 }
 
 /** Tokens-saved baseline for a callers/callees walk: the files of the matched

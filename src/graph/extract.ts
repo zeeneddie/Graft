@@ -144,6 +144,10 @@ export interface WalkCtx {
   bindings: FileBindings; // variable/field -> type, for receiver-type lookups
   enclosingClass: string | null; // nearest enclosing class (py/ts `self`/`this`)
   goReceiverVar: string | null; // Go receiver var, e.g. `w` in `func (w *Worker)`
+  /** Ids already emitted for this file, so sibling definitions sharing a name
+   * get distinct ids instead of collapsing onto one. Shared (by reference)
+   * with every child context, because a collision is per-file, not per-scope. */
+  seenIds: Set<string>;
 }
 
 /** A definition we're about to emit, normalized across the shapes we handle. */
@@ -200,6 +204,7 @@ export function extractFile(rel: string, source: string, lang: Language): Extrac
     bindings,
     enclosingClass: null,
     goReceiverVar: null,
+    seenIds: new Set([rel]), // the file node already holds the bare path id
   };
   for (const child of root.namedChildren) walk(child, ctx, nodes, rawEdges);
   // nodes[0] is the file node; the rest are its symbols. Index the module-level
@@ -208,13 +213,38 @@ export function extractFile(rel: string, source: string, lang: Language): Extrac
   return { nodes, rawEdges };
 }
 
+/**
+ * Build this definition's node id, appending `~2`, `~3`, … only when the plain
+ * id is already taken within the file. Returns the id and the scope segment to
+ * pass to children (they differ exactly when a suffix was needed).
+ */
+function uniqueId(ctx: WalkCtx, idPart: string): { id: string; segment: string } {
+  const idFor = (segment: string) => `${ctx.rel}#${[...ctx.scope, segment].join(".")}`;
+  let segment = idPart;
+  let id = idFor(segment);
+  for (let n = 2; ctx.seenIds.has(id); n++) {
+    segment = `${idPart}~${n}`;
+    id = idFor(segment);
+  }
+  ctx.seenIds.add(id);
+  return { id, segment };
+}
+
 function walk(node: Parser.SyntaxNode, ctx: WalkCtx, out: NodeV1[], edges: RawEdge[]): void {
   const desc = describe(node, ctx);
   if (desc) {
     // `idName` scopes the id (e.g. a Go method under its receiver: `#DB.Count`) while
     // `name` stays the bare symbol name so member-call resolution matches it.
     const idPart = desc.idName ?? desc.name;
-    const id = `${ctx.rel}#${[...ctx.scope, idPart].join(".")}`;
+    // Two sibling definitions can legitimately share a name — the common case is
+    // a per-test local helper (`const handlePlayAgain = …` inside each `it(…)`),
+    // where one file held nine of them. Without a discriminator all nine become
+    // the same id: the graph reports one node, `callers` conflates their edges,
+    // and eight functions are unreachable by id. Only collisions get a suffix,
+    // so the ordinary `path#name` id is unchanged and existing graphs still
+    // resolve. The counter follows source order, which is stable across
+    // rebuilds as long as the declarations are.
+    const { id, segment } = uniqueId(ctx, idPart);
     out.push({
       id,
       name: desc.name,
@@ -244,7 +274,9 @@ function walk(node: Parser.SyntaxNode, ctx: WalkCtx, out: NodeV1[], edges: RawEd
     const enclosingClass = desc.kind === "class" ? desc.name : isGoMethod ? goReceiverType(node) : ctx.enclosingClass;
     const childCtx: WalkCtx = {
       ...ctx,
-      scope: [...ctx.scope, idPart],
+      // The disambiguated segment, not the bare one: children of the second
+      // `handlePlayAgain` must not be scoped under the first one's id.
+      scope: [...ctx.scope, segment],
       enclosingKind: desc.kind,
       parentId: id,
       enclosingClass,
