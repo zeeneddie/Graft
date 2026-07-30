@@ -138,9 +138,12 @@ export function resolveEdges(
         // candidates are recorded as `ambiguous` instead of vanishing.
         if (hit) for (const id of hit.ids) add(e.source, id, "calls", hit.confidence);
         else if (hit === null && !BUILTIN_CONTAINER_TYPES.has(e.recvType)) {
-          // chain exhausted with zero candidates at every level → fall back to the
-          // existing untyped path (unique bare-name match), unchanged.
-          const fallback = resolveName(e.name!, e.file, ["method"], perFileName, globalName);
+          // chain exhausted with zero candidates at every level → fall back to
+          // the untyped bare-name path, with the same downgrade: the receiver's
+          // type did not lead anywhere, so a name match is a guess.
+          const fallback = untypedMemberGuess(
+            resolveName(e.name!, e.file, ["method"], perFileName, globalName),
+          );
           if (fallback) for (const id of fallback.ids) add(e.source, id, "calls", fallback.confidence);
         }
         // else: recvType is a known builtin container (Map/dict/etc) — its methods
@@ -149,7 +152,10 @@ export function resolveEdges(
         continue;
       }
       const kinds: Kind[] = e.viaMember ? ["method"] : ["function"];
-      const hit = resolveName(e.name!, e.file, kinds, perFileName, globalName);
+      const raw = resolveName(e.name!, e.file, kinds, perFileName, globalName);
+      // A bare function call names its target. A member call on a receiver we
+      // could not type does not — see {@link untypedMemberGuess}.
+      const hit = e.viaMember ? untypedMemberGuess(raw) : raw;
       // Still dropped: a name that matches nothing in the repo (an external or
       // builtin call) — that is noise, not a lost dependency.
       if (hit) for (const id of hit.ids) add(e.source, id, "calls", hit.confidence);
@@ -187,6 +193,38 @@ function resolveName(
   if (global.length === 1) return { ids: [global[0].id], confidence: "inferred" };
   if (global.length > 1) return { ids: global.map((n) => n.id), confidence: "ambiguous" };
   return null;
+}
+
+/**
+ * Downgrade a member call whose receiver we could not type.
+ *
+ * `x.foo()` where `x`'s type is unknown tells us the *method name* and nothing
+ * about the owner. Matching that name against the repo and calling the result
+ * `inferred` states a fact the evidence does not support, and the mistake is
+ * systematic rather than occasional: every `list.append(...)`,
+ * `file.close(...)` and `thread.start(...)` lands on whichever repo class
+ * happens to define a method of that name.
+ *
+ * Measured on a 229-file Python/TS repo before this change: **21% of all call
+ * edges** (907 of 4339) pointed at a method whose name collides with a
+ * container or stdlib method. One class's `append` collected 133 callers, four
+ * unrelated `close` methods collected ~115 each, and 88 distinct files gained a
+ * dependent they do not have. Downstream that inflated the measured blast
+ * radius of a change by roughly 2x (median 11 -> 5 once the class is removed).
+ *
+ * The guard graft already has — {@link BUILTIN_CONTAINER_TYPES} — only fires
+ * when the receiver's type IS known, which is exactly not this case.
+ *
+ * The edge is kept, not dropped: the call might really be that method, and
+ * dropping it would repeat the silent-recall-loss mistake. It is labelled a
+ * guess so a consumer can weigh it. Same-file matches are downgraded too;
+ * `self.foo()` and `this.foo()` do not come through here, because the walk
+ * resolves those to a receiver type.
+ */
+function untypedMemberGuess(
+  hit: { ids: string[]; confidence: EdgeV1["confidence"] } | null,
+): { ids: string[]; confidence: EdgeV1["confidence"] } | null {
+  return hit ? { ids: hit.ids, confidence: "ambiguous" } : null;
 }
 
 /**

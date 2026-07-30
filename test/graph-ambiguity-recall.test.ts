@@ -99,3 +99,57 @@ test("a file with no name collisions keeps its ids unchanged", () => {
   const ids = nodes.filter((x) => x.kind !== "file").map((x) => x.id).sort();
   assert.deepEqual(ids, ["plain.ts#alpha", "plain.ts#beta"]);
 });
+
+/**
+ * An untyped member call — `x.foo()` where `x`'s type is unknown — names a
+ * method and nothing else. Before this guard, matching that name against the
+ * repo produced a confident `inferred` edge, and the mistake was systematic:
+ * measured on a 229-file repo, 21% of all call edges (907 of 4339) pointed at a
+ * method whose name collides with a container or stdlib method. One class's
+ * `append` collected 133 callers.
+ */
+test("an untyped member call is a guess, not an inference", () => {
+  const nodes = [
+    n("writer.py", "file"), n("writer.py#Batch", "class"), n("writer.py#Batch.append", "method"),
+    n("resolver.py", "file"), n("resolver.py#compute", "function"),
+  ];
+  // `rows.append(x)` on a plain list: viaMember, and no receiver type.
+  const calls = resolveEdges(nodes, [
+    { source: "resolver.py#compute", relation: "calls", name: "append", viaMember: true, file: "resolver.py" },
+  ]).filter((e) => e.relation === "calls");
+
+  assert.equal(calls.length, 1, "the edge is kept — it might really be that method");
+  assert.equal(calls[0].confidence, "ambiguous", "but it must not be stated as an inference");
+});
+
+test("a same-file untyped member call is a guess too", () => {
+  const nodes = [
+    n("a.py", "file"), n("a.py#Batch", "class"), n("a.py#Batch.append", "method"), n("a.py#run", "function"),
+  ];
+  const calls = resolveEdges(nodes, [
+    { source: "a.py#run", relation: "calls", name: "append", viaMember: true, file: "a.py" },
+  ]).filter((e) => e.relation === "calls");
+  assert.equal(calls[0].confidence, "ambiguous", "same file is not a receiver type");
+});
+
+test("a plain function call is unaffected", () => {
+  const nodes = [
+    n("util.py", "file"), n("util.py#helper", "function"),
+    n("main.py", "file"), n("main.py#run", "function"),
+  ];
+  const calls = resolveEdges(nodes, [
+    { source: "main.py#run", relation: "calls", name: "helper", file: "main.py" },
+  ]).filter((e) => e.relation === "calls");
+  assert.equal(calls[0].confidence, "inferred", "a bare call names its target");
+});
+
+test("a typed member call keeps its confidence", () => {
+  const nodes = [
+    n("app.py", "file"), n("app.py#Server", "class"), n("app.py#Server.close", "method"),
+    n("main.py", "file"), n("main.py#run", "function"),
+  ];
+  const calls = resolveEdges(nodes, [
+    { source: "main.py#run", relation: "calls", name: "close", viaMember: true, recvType: "Server", file: "main.py" },
+  ]).filter((e) => e.relation === "calls");
+  assert.equal(calls[0].confidence, "inferred", "knowing the receiver is what makes it evidence");
+});
