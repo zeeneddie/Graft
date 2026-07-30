@@ -22,8 +22,18 @@ export type Kind =
   | "enum" // TS only
   | "struct"; // Go only
 
-/** How confident we are an edge is true. */
-export type Confidence = "extracted" | "inferred";
+/**
+ * How confident we are an edge is true.
+ *
+ * `ambiguous` exists so that "several candidates" is never rendered as "no
+ * edges". A bare-name call whose name is defined in more than one file used to
+ * be dropped outright: precision-preserving, but silent — `callers` then
+ * reported "no indexed callers", which reads as "nothing depends on this"
+ * rather than "I could not tell". One duplicate helper name anywhere in the
+ * repo was enough to empty a symbol's blast radius. We still refuse to *pick*
+ * one candidate; we record all of them, labelled, and let the caller decide.
+ */
+export type Confidence = "extracted" | "inferred" | "ambiguous";
 
 /** Whether the LLM meaning-layer has been computed for a node. */
 export type SummaryState = "pending" | "ready" | "stale";

@@ -24,11 +24,21 @@ test("typed member call resolves despite global name ambiguity", () => {
   assert.equal(call?.confidence, "inferred");
 });
 
-test("untyped ambiguous member call still drops (regression guard)", () => {
+// Was "untyped ambiguous member call still drops". The drop was the defect:
+// silence is indistinguishable from "this symbol has no callers", and one
+// duplicate name anywhere in the repo emptied a symbol's blast radius. The
+// invariant that still holds — and is asserted here — is that we never pick a
+// winner: all candidates come back, labelled `ambiguous`.
+test("untyped ambiguous member call keeps every candidate, labelled ambiguous", () => {
   const edges = resolveEdges(NODES, [
     { source: "t.py#test_x", relation: "calls", name: "include_router", viaMember: true, file: "t.py" },
   ]);
-  assert.equal(edges.filter((e) => e.relation === "calls").length, 0);
+  const calls = edges.filter((e) => e.relation === "calls");
+  assert.ok(calls.length > 1, "an ambiguous name must not collapse to one edge");
+  assert.ok(
+    calls.every((e) => e.confidence === "ambiguous"),
+    "candidates must not be presented as resolved",
+  );
 });
 
 test("extends chain: method inherited from parent resolves", () => {
@@ -41,12 +51,18 @@ test("extends chain: method inherited from parent resolves", () => {
   assert.equal(call?.target, "app.py#FastAPI.include_router");
 });
 
-test("ambiguous owner level drops instead of guessing", () => {
+test("ambiguous owner level records both owners instead of guessing", () => {
   const nodes = [...NODES, n("v2.py", "file"), n("v2.py#FastAPI", "class"), n("v2.py#FastAPI.include_router", "method")];
   const edges = resolveEdges(nodes, [
     { source: "t.py#test_x", relation: "calls", name: "include_router", viaMember: true, recvType: "FastAPI", file: "t.py" },
   ]);
-  assert.equal(edges.filter((e) => e.relation === "calls").length, 0);
+  const calls = edges.filter((e) => e.relation === "calls");
+  assert.deepEqual(
+    calls.map((e) => e.target).sort(),
+    ["app.py#FastAPI.include_router", "v2.py#FastAPI.include_router"],
+    "both same-named owners are candidates; neither is chosen",
+  );
+  assert.ok(calls.every((e) => e.confidence === "ambiguous"));
 });
 
 test("same-file owner wins among duplicates, confidence extracted", () => {

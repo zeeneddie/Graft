@@ -7,8 +7,18 @@
  *     import specifier, or a structural containment.
  *   - `inferred`: the target was resolved by a unique name match across files,
  *     which name-shadowing could in principle fool.
- * Ambiguous cross-file matches (a name defined in several files) are dropped
- * rather than guessed, so we never wire an edge to the wrong symbol.
+ *   - `ambiguous`: the name is defined in several files and none is same-file.
+ *     Every candidate is emitted under this label.
+ *
+ * We never *guess* which candidate is right — that rule is unchanged. What
+ * changed is that we no longer stay silent about the choice: ambiguous matches
+ * used to be dropped, which is precision-preserving but indistinguishable from
+ * "this symbol has no callers". Measured on a 13-file Python project, adding a
+ * single unused duplicate of one function name removed 10 of that symbol's 11
+ * call edges, and `callers` then reported "no indexed callers" — the strongest
+ * possible statement, from the least possible evidence. Emitting the candidates
+ * under `ambiguous` lets a consumer widen (treat them as a blast radius) or
+ * narrow (filter to extracted/inferred); a dropped edge allows neither.
  */
 import { posix } from "node:path";
 import { sep } from "node:path";
@@ -114,17 +124,19 @@ export function resolveEdges(
       const kinds: Kind[] = e.relation === "implements" ? ["interface"] : ["class", "interface"];
       const hit = resolveName(e.name!, e.file, kinds, perFileName, globalName);
       // an unresolved base is usually an external/imported type — keep the name.
-      add(e.source, hit?.id ?? e.name!, e.relation, hit?.confidence ?? "inferred");
+      if (hit) for (const id of hit.ids) add(e.source, id, e.relation, hit.confidence);
+      else add(e.source, e.name!, e.relation, "inferred");
     } else if (e.relation === "calls") {
       if (e.viaMember && e.recvType) {
         const hit = resolveTypedMember(e.recvType, e.name!, e.file, ownerMethod, classParents);
-        if (hit === "ambiguous") continue; // drop — never guess past an ambiguous owner
-        if (hit) add(e.source, hit.id, "calls", hit.confidence);
-        else if (!BUILTIN_CONTAINER_TYPES.has(e.recvType)) {
+        // Several owners match and none is same-file: still no guess, but the
+        // candidates are recorded as `ambiguous` instead of vanishing.
+        if (hit) for (const id of hit.ids) add(e.source, id, "calls", hit.confidence);
+        else if (hit === null && !BUILTIN_CONTAINER_TYPES.has(e.recvType)) {
           // chain exhausted with zero candidates at every level → fall back to the
           // existing untyped path (unique bare-name match), unchanged.
           const fallback = resolveName(e.name!, e.file, ["method"], perFileName, globalName);
-          if (fallback) add(e.source, fallback.id, "calls", fallback.confidence);
+          if (fallback) for (const id of fallback.ids) add(e.source, id, "calls", fallback.confidence);
         }
         // else: recvType is a known builtin container (Map/dict/etc) — its methods
         // are never user-defined repo symbols, so drop rather than wire a bare-name
@@ -133,7 +145,9 @@ export function resolveEdges(
       }
       const kinds: Kind[] = e.viaMember ? ["method"] : ["function"];
       const hit = resolveName(e.name!, e.file, kinds, perFileName, globalName);
-      if (hit) add(e.source, hit.id, "calls", hit.confidence); // drop unresolved calls (too noisy)
+      // Still dropped: a name that matches nothing in the repo (an external or
+      // builtin call) — that is noise, not a lost dependency.
+      if (hit) for (const id of hit.ids) add(e.source, id, "calls", hit.confidence);
     }
   }
   return out;
@@ -147,7 +161,13 @@ function push<T>(map: Map<string, T[]>, key: string, val: T): void {
 
 /**
  * Resolve a bare symbol name: same-file match first (certain → `extracted`),
- * else a unique cross-file match (→ `inferred`), else null (ambiguous/unknown).
+ * else a unique cross-file match (→ `inferred`), else every cross-file
+ * candidate (→ `ambiguous`), else null (unknown).
+ *
+ * Returning all candidates rather than null is what keeps an ambiguous name
+ * from silently erasing a symbol's callers. We are still not guessing — the
+ * edges carry `ambiguous`, so a consumer can weigh them or filter them out,
+ * which it cannot do with an edge that was never emitted.
  */
 function resolveName(
   name: string,
@@ -155,11 +175,12 @@ function resolveName(
   kinds: Kind[],
   perFileName: Map<string, Map<string, NodeV1[]>>,
   globalName: Map<string, NodeV1[]>,
-): { id: string; confidence: EdgeV1["confidence"] } | null {
+): { ids: string[]; confidence: EdgeV1["confidence"] } | null {
   const local = (perFileName.get(file)?.get(name) ?? []).filter((n) => kinds.includes(n.kind));
-  if (local.length) return { id: local[0].id, confidence: "extracted" };
+  if (local.length) return { ids: [local[0].id], confidence: "extracted" };
   const global = (globalName.get(name) ?? []).filter((n) => kinds.includes(n.kind));
-  if (global.length === 1) return { id: global[0].id, confidence: "inferred" };
+  if (global.length === 1) return { ids: [global[0].id], confidence: "inferred" };
+  if (global.length > 1) return { ids: global.map((n) => n.id), confidence: "ambiguous" };
   return null;
 }
 
@@ -168,11 +189,12 @@ function resolveName(
  * index, walking the receiver's extends chain when its own type has no match.
  *
  * Returns:
- *   - `{ id, confidence }` — resolved: a single candidate at some owner level (or the
- *     same-file one among several).
- *   - `"ambiguous"` — several candidates at some owner level and none is same-file;
- *     per the inviolable philosophy we drop and stop rather than guess, and we do
- *     NOT continue up the chain past this level.
+ *   - `{ ids: [one], confidence }` — resolved: a single candidate at some owner level
+ *     (or the same-file one among several).
+ *   - `{ ids: [all], confidence: "ambiguous" }` — several candidates at some owner
+ *     level and none is same-file. We still refuse to guess *which* one, and we do
+ *     NOT continue up the chain past this level; but the candidates are returned so
+ *     the edge exists and is labelled, rather than disappearing without trace.
  *   - `null` — the whole chain (recvType + ancestors, breadth-first, depth ≤ 3,
  *     cycle-guarded) had zero candidates at every level; caller may fall back to
  *     the untyped bare-name path.
@@ -183,7 +205,7 @@ function resolveTypedMember(
   file: string,
   ownerMethod: Map<string, NodeV1[]>,
   classParents: Map<string, string[]>,
-): { id: string; confidence: EdgeV1["confidence"] } | "ambiguous" | null {
+): { ids: string[]; confidence: EdgeV1["confidence"] } | null {
   const MAX_DEPTH = 3;
   const visited = new Set<string>([recvType]);
   let frontier = [recvType];
@@ -193,11 +215,13 @@ function resolveTypedMember(
       if (!candidates || candidates.length === 0) continue; // try next ancestor
       if (candidates.length === 1) {
         const c = candidates[0];
-        return { id: c.id, confidence: c.path === file ? "extracted" : "inferred" };
+        return { ids: [c.id], confidence: c.path === file ? "extracted" : "inferred" };
       }
       const sameFile = candidates.find((c) => c.path === file);
-      if (sameFile) return { id: sameFile.id, confidence: "extracted" };
-      return "ambiguous"; // several, none same-file — drop and stop
+      if (sameFile) return { ids: [sameFile.id], confidence: "extracted" };
+      // several, none same-file — record them all, labelled; still no guess, and
+      // still no walk further up the chain.
+      return { ids: candidates.map((c) => c.id), confidence: "ambiguous" };
     }
     const next: string[] = [];
     for (const type of frontier) {
