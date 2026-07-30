@@ -71,6 +71,8 @@ export function resolveEdges(
   const ownerMethod = new Map<string, NodeV1[]>();
   // Go package resolution: dir (posix) → its `.go` file node ids, for import mapping.
   const goFilesByDir = new Map<string, string[]>();
+  // Python file node ids, for resolving dotted module names under a src-style layout.
+  const pyFileIds: string[] = [];
   const hasGoModules = !!opts.goModules?.length;
   for (const n of nodes) {
     if (n.kind === "file") {
@@ -78,6 +80,7 @@ export function resolveEdges(
         const dir = posix.dirname(n.path.split(sep).join("/"));
         push(goFilesByDir, dir, n.id);
       }
+      if (n.path.endsWith(".py")) pyFileIds.push(n.id);
       continue;
     }
     push(globalName, n.name, n);
@@ -118,7 +121,9 @@ export function resolveEdges(
       const target =
         hasGoModules && e.file.endsWith(".go")
           ? resolveGoImport(e.specifier, opts.goModules!, goFilesByDir)
-          : resolveImport(e.specifier, e.file, byId);
+          : e.file.endsWith(".py")
+            ? resolvePythonImport(e.specifier, e.file, byId, pyFileIds)
+            : resolveImport(e.specifier, e.file, byId);
       add(e.source, target, "imports", "extracted");
     } else if (e.relation === "extends" || e.relation === "implements") {
       const kinds: Kind[] = e.relation === "implements" ? ["interface"] : ["class", "interface"];
@@ -240,6 +245,53 @@ function resolveTypedMember(
  * Resolve a module specifier to a file node id when it points inside the repo;
  * otherwise return the raw specifier (external package or unresolved path).
  */
+/**
+ * Resolve a Python import to an in-repo file node.
+ *
+ * Python names a *module*, not a path: `from solver.main import x` yields the
+ * specifier `solver.main`, and `from .grid import y` yields `.grid`. Neither
+ * shape reaches {@link resolveImport}'s relative-path logic — the first does not
+ * start with a dot, and the second is dot-*prefixed* rather than a `./` path, so
+ * joining it as a path produces `solver/.grid`. Both therefore fell through and
+ * were kept as raw module strings: measured on a 13-file project, 14 of 21
+ * import edges pointed at `solver.main` while the node was `solver/main.py`, so
+ * the file-level import graph was disconnected for every Python project.
+ *
+ * Leading dots are levels, not path segments: one dot is the current package,
+ * each further dot climbs one more. A package resolves to its `__init__.py`.
+ * Repo-root layouts match by exact id; a `src/`-style layout falls back to a
+ * *unique* path-suffix match — non-unique keeps the module string rather than
+ * picking one, and the import edge is emitted either way, so nothing is lost by
+ * declining to guess.
+ */
+function resolvePythonImport(
+  spec: string,
+  file: string,
+  byId: Map<string, NodeV1>,
+  pyFileIds: string[],
+): string {
+  const fileDir = posix.dirname(file.split(sep).join("/"));
+  const relative = spec.match(/^(\.+)([\w.]*)$/);
+
+  let modulePath: string;
+  if (relative) {
+    let dir = fileDir;
+    for (let i = 1; i < relative[1].length; i++) dir = posix.dirname(dir);
+    const tail = relative[2].split(".").filter(Boolean).join("/");
+    modulePath = tail ? posix.normalize(posix.join(dir, tail)) : dir;
+  } else {
+    modulePath = spec.split(".").join("/");
+  }
+
+  const candidates = [`${modulePath}.py`, `${modulePath}/__init__.py`];
+  for (const c of candidates) if (byId.has(c)) return c;
+
+  const suffixHits = pyFileIds.filter((id) => candidates.some((c) => id.endsWith("/" + c)));
+  if (suffixHits.length === 1) return suffixHits[0];
+
+  return spec; // stdlib / third-party, or ambiguous — keep the module string
+}
+
 function resolveImport(spec: string, file: string, byId: Map<string, NodeV1>): string {
   if (!spec.startsWith(".")) return spec;
   const dir = posix.dirname(file.split(sep).join("/"));
