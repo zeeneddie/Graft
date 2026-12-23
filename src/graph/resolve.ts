@@ -660,12 +660,14 @@ function resolveTraitMember(
  *
  * Leading dots are levels, not path segments: one dot is the current package,
  * each further dot climbs one more. A package resolves to its `__init__.py`.
- * Repo-root layouts match by exact id. A `src/` layout (`src/pkg/…`, also below a
- * subfolder) falls back to a *unique* match under a `src/` folder; nothing else
- * does, because a same-named file elsewhere (`proj/celery.py`, a vendored
- * `requests`) is not what the import means. A relative import resolves only where
- * its dots point. Non-unique or no match keeps the module string, and the import
- * edge is emitted either way, so nothing is lost by declining to guess.
+ * Repo-root layouts match by exact id. Otherwise a *unique* path-suffix match
+ * counts only when the folder it hangs from could be on `sys.path`: a `src/`
+ * folder, or a folder above the importing file that is not itself a package (a
+ * project in a monorepo or a fixture). A same-named file elsewhere (a vendored
+ * `requests`, `proj/celery.py` inside package `proj`) is not what the import
+ * means. A relative import resolves only where its dots point. Non-unique or no
+ * match keeps the module string, and the import edge is emitted either way, so
+ * nothing is lost by declining to guess.
  */
 function resolvePythonImport(
   spec: string,
@@ -693,8 +695,12 @@ function resolvePythonImport(
   for (const c of candidates) if (byId.has(c)) return c;
   if (relative) return spec;
 
+  const importer = toPosixPath(file);
+  const onPath = (root: string) =>
+    root === "src" || root.endsWith("/src") ||
+    (importer.startsWith(root + "/") && !byId.has(`${root}/__init__.py`));
   const suffixHits = pyFileIds.filter((id) =>
-    candidates.some((c) => id === `src/${c}` || id.endsWith(`/src/${c}`)));
+    candidates.some((c) => id.endsWith("/" + c) && onPath(id.slice(0, -c.length - 1))));
   if (suffixHits.length === 1) return suffixHits[0];
 
   return spec; // stdlib / third-party, or ambiguous — keep the module string

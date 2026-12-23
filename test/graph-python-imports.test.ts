@@ -109,3 +109,17 @@ test("modules removed before 3.12, and `test`, count as stdlib", () => {
     assert.equal(targetOf(nodes, "app.py", name), name);
   }
 });
+
+test("a project in a subfolder (monorepo, fixture) resolves its own package", () => {
+  const nodes = [f("services/api/app/__init__.py"), f("services/api/app/models.py"),
+    f("services/api/app/main.py"), f("services/api/tests/test_main.py"),
+    f("services/web/app/__init__.py"), f("services/web/app/models.py")];
+  assert.equal(targetOf(nodes, "services/api/app/main.py", "app.models"), "services/api/app/models.py");
+  assert.equal(targetOf(nodes, "services/api/tests/test_main.py", "app.models"), "services/api/app/models.py");
+});
+
+test("a package folder is not a root: its children are not top-level modules", () => {
+  // proj/ has __init__.py, so `celery` inside it is the top-level package, not proj/celery.py.
+  const nodes = [f("svc/proj/__init__.py"), f("svc/proj/tasks.py"), f("svc/proj/celery.py")];
+  assert.equal(targetOf(nodes, "svc/proj/tasks.py", "celery"), "celery");
+});
