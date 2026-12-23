@@ -54,12 +54,18 @@ test("extends chain: method inherited from parent resolves", () => {
   assert.equal(call?.target, "app.py#FastAPI.include_router");
 });
 
-test("ambiguous owner level drops instead of guessing", () => {
+test("ambiguous owner level records both owners instead of guessing", () => {
   const nodes = [...NODES, n("v2.py", "file"), n("v2.py#FastAPI", "class"), n("v2.py#FastAPI.include_router", "method")];
   const edges = resolveEdges(nodes, [
     { source: "t.py#test_x", relation: "calls", name: "include_router", viaMember: true, recvType: "FastAPI", file: "t.py" },
   ]);
-  assert.equal(edges.filter((e) => e.relation === "calls").length, 0);
+  const calls = edges.filter((e) => e.relation === "calls");
+  assert.deepEqual(
+    calls.map((e) => e.target).sort(),
+    ["app.py#FastAPI.include_router", "v2.py#FastAPI.include_router"],
+    "both same-named owners are candidates; neither is chosen",
+  );
+  assert.ok(calls.every((e) => e.confidence === "ambiguous"));
 });
 
 test("same-file owner wins among duplicates, confidence extracted", () => {

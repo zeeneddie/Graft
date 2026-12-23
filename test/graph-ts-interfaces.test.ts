@@ -124,13 +124,16 @@ test("TS interface: an overload set is one method node, so calls to it stay reso
   assert.deepEqual(calls(g, "use.ts#read"), ["repo.ts#Repo.get"]);
 });
 
-test("TS interface: two unrelated interfaces of the same name stay ambiguous and drop", async () => {
+test("TS interface: two unrelated interfaces of the same name stay ambiguous, recorded as candidates", async () => {
   const g = await graphOf({
     "a.ts": "export interface Store { save(): void; }\n",
     "b.ts": "export interface Store { save(): void; }\n",
     "use.ts": 'import type { Store } from "./a";\nexport function f(s: Store) { s.save(); }\n',
   });
-  assert.deepEqual(calls(g, "use.ts#f"), []);
+  // Neither owner is picked: both are candidates, labelled `ambiguous`.
+  assert.deepEqual(calls(g, "use.ts#f"), ["a.ts#Store.save", "b.ts#Store.save"]);
+  const fromF = g.edges.filter((e) => e.relation === "calls" && e.source === "use.ts#f");
+  assert.ok(fromF.every((e) => e.confidence === "ambiguous"));
 });
 
 test("TSX: interface members and interface-typed calls are handled the same as TS", async () => {

@@ -36,8 +36,16 @@ export type Kind =
  * (`graft build --lsp`) can promote an edge to compiler-grade `lsp_resolved`
  * (an exact server-confirmed target) or `lsp_dispatch` (an interface/virtual
  * candidate). Order matters: consumers that rank by provenance treat earlier
- * values as stronger. */
-export type Confidence = "lsp_resolved" | "lsp_dispatch" | "extracted" | "inferred";
+ * values as stronger.
+ *
+ * `ambiguous` exists so that "several candidates" is never rendered as "no
+ * edges". A bare-name call whose name is defined in more than one file used to
+ * be dropped outright: precision-preserving, but silent — `callers` then
+ * reported "no indexed callers", which reads as "nothing depends on this"
+ * rather than "I could not tell". One duplicate helper name anywhere in the
+ * repo was enough to empty a symbol's blast radius. We still refuse to *pick*
+ * one candidate; we record all of them, labelled, and let the caller decide. */
+export type Confidence = "lsp_resolved" | "lsp_dispatch" | "extracted" | "inferred" | "ambiguous";
 
 /** Whether the LLM meaning-layer has been computed for a node. */
 export type SummaryState = "pending" | "ready" | "stale";

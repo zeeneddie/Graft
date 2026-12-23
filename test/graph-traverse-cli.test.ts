@@ -116,8 +116,8 @@ function ambiguousRepo(): string {
   writeFileSync(join(d, 'src', 'b.ts'), 'export function shared(): number {\n  return 2;\n}\n');
   // A cross-file call to the ambiguous name through a barrel that re-exports
   // both. The barrel defines no `shared` itself, so resolve.ts falls back to
-  // the name index, finds two candidates and drops the edge rather than
-  // guessing which `shared` it means — NEITHER definition gets a caller edge.
+  // the name index and finds two candidates. It does not guess which `shared`
+  // it means: BOTH definitions get the caller edge, labelled `ambiguous`.
   // (An import straight from "./a.js" would now resolve to a.ts's `shared`,
   // see graph-resolve-imported-calls.test.ts.)
   writeFileSync(join(d, 'src', 'index.ts'), 'export * from "./a.js";\nexport * from "./b.js";\n');
@@ -126,27 +126,27 @@ function ambiguousRepo(): string {
   return d;
 }
 
-test('A6: an ambiguous name (2 definitions) states the candidate count in the zero-hit note', () => {
+test('A6: an ambiguous name (2 definitions) keeps its caller on both, labelled ambiguous', () => {
   const d = ambiguousRepo();
   const r = runCli(['callers', 'shared', d]);
   assert.equal(r.status, 0);
   // Both candidates are reported (resolveSymbol returns every match).
   assert.equal((r.stdout.match(/shared · function · src\//g) ?? []).length, 2);
-  // Each zero-hit block states 2 definitions share the name.
-  assert.equal((r.stdout.match(/2 definitions share the name/g) ?? []).length, 2);
-  assert.match(r.stdout, /dropped rather than guessed/);
+  // Each one shows the caller, and says it is one of several candidates —
+  // not "no indexed callers", which would read as "nothing depends on this".
+  assert.equal((r.stdout.match(/use \(src\/user\.ts:[^)]*\) \[ambiguous — one of several same-named candidates\]/g) ?? []).length, 2);
+  assert.doesNotMatch(r.stdout, /no indexed callers/);
 });
 
-test('A6 --json: the ambiguous-name note includes the candidate count', () => {
+test('A6 --json: an ambiguous name keeps its caller on both candidates', () => {
   const d = ambiguousRepo();
   const r = runCli(['callers', 'shared', d, '--json']);
   assert.equal(r.status, 0);
   const parsed = JSON.parse(r.stdout);
   assert.equal(parsed.matches.length, 2);
   for (const m of parsed.matches) {
-    assert.equal(m.hits.length, 0, 'the ambiguity drop leaves no caller edges for either candidate');
-    assert.match(m.note, /2 definitions share the name/);
-    assert.match(m.note, /dropped rather than guessed/);
+    assert.deepEqual(m.hits.map((h: { name?: string }) => h.name), ['use'], 'the caller is kept on both candidates');
+    assert.equal(m.note, undefined, 'a symbol with callers gets no zero-hit note');
   }
 });
 

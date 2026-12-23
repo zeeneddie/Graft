@@ -46,9 +46,14 @@ test("Go extraction: a method promoted through an embedded type resolves to the 
     ]);
     assert.deepEqual(edges("base.go#run", "calls"), ["base.go#Base.Hello", "base.go#Reader.Read"]);
     assert.deepEqual(edges("other/wrap.go#Wrap", "extends"), ["other/other.go#Base"]);
-    // two packages own a `Base.Hello`: the owner index cannot tell them apart, so the call drops
-    // rather than land on the other package's method
-    assert.deepEqual(edges("other/wrap.go#Wrap.Go", "calls"), []);
+    // two packages own a `Base.Hello`: the owner index cannot tell them apart, so neither is
+    // picked — both are recorded as `ambiguous` candidates rather than one landing as resolved
+    assert.deepEqual(edges("other/wrap.go#Wrap.Go", "calls"), ["base.go#Base.Hello", "other/other.go#Base.Hello"]);
+    assert.ok(
+      graph.edges
+        .filter((e) => e.relation === "calls" && e.source === "other/wrap.go#Wrap.Go")
+        .every((e) => e.confidence === "ambiguous"),
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

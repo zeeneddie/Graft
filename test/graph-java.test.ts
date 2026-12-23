@@ -1117,7 +1117,12 @@ test("resolveName: a same-file name matching two nodes resolves to neither", asy
         e.target.includes("Builder"),
     );
 
-    assert.deepEqual(guesses, [], "two candidates in one file must resolve to neither");
+    // Neither is chosen: both come back as candidates, labelled `ambiguous`.
+    assert.ok(guesses.length > 1, "two candidates in one file must not collapse to one edge");
+    assert.ok(
+      guesses.every((e) => e.confidence === "ambiguous"),
+      "two candidates in one file must resolve to neither",
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
