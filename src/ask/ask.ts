@@ -17,7 +17,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { matter } from "../util/front-matter.js";
 import { contextDirFor } from "../context/node-file.js";
-import { withSavings, savingsFor, savingsTurnNudge, groupDigits, type Savings } from "../context/savings.js";
+import { withSavings, savingsFor, turnNudge, groupDigits, type Savings } from "../context/savings.js";
 import { loadGraphCached, loadAskIndexCached } from "../graph/load.js";
 import {
   assertPrefixIndexed,
@@ -1611,7 +1611,7 @@ function askSavingsLine(r: AskResult, body: string): string {
     `${tag()} tokens saved ≈ ${groupDigits(saved)} (${pct}%) — this pack ≈ ` +
     `${groupDigits(pack)} tok vs reading the ${r.saved.files} source file(s) whole ≈ ` +
     `${groupDigits(base)} tok. Estimate (baseline = those files read in full).` +
-    savingsTurnNudge(saved)
+    turnNudge(saved)
   );
 }
 

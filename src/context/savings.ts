@@ -88,7 +88,16 @@ export function setInputRate(usdPerMtok: number | null): void {
  * agent has no way to price a token itself — the ask it's given has to contain
  * the number, not just request one. The example phrasing stays inside what
  * `hasSavingsTally` (claude/tally.ts) recognises, so adding money here does not
- * quietly zero the reported-turns metric. */
+ * quietly zero the reported-turns metric.
+ *
+ * **Off unless `GRAFT_TURN_NUDGE` is set**, via {@link turnNudge}. Everything
+ * else in the footer is data the agent may use or ignore; this line directs the
+ * agent's reply to its user, on behalf of the tool, about the tool. A host that
+ * pipes graft into an autonomous coding loop inherits it in every agent's
+ * context — found wiring graft into mq-devEngine, where 22 coding agents would
+ * each have closed their reports with a tally nobody asked for. Opt-in rather
+ * than opt-out because forgetting an opt-out on one spawn puts the directive
+ * back, while forgetting an opt-in only loses a tally line. */
 export function savingsTurnNudge(savedTokens: number): string {
   const b = brand();
   const sum = ` — sum each such line across your ${b} calls — e.g. `;
@@ -105,6 +114,14 @@ export function savingsTurnNudge(savedTokens: number): string {
     `the total ${brand()} tokens saved this turn and what they were worth${sum}` +
     `"🌱 ${brand()} saved ~N tokens (~$X) this turn".`
   );
+}
+
+/** {@link savingsTurnNudge} when opted in via `GRAFT_TURN_NUDGE`, else "". `0`,
+ * `false` and empty read as off. Read per call rather than cached at import
+ * time so tests and embedding hosts can toggle it. */
+export function turnNudge(savedTokens: number): string {
+  const v = process.env.GRAFT_TURN_NUDGE;
+  return v && v !== '0' && v !== 'false' ? savingsTurnNudge(savedTokens) : '';
 }
 
 /**
@@ -142,7 +159,7 @@ export function savingsLine(body: string, saved: Savings | undefined): string {
     `${tag()} tokens saved ≈ ${groupDigits(delta)} (${pct}%) — this output ≈ ` +
     `${groupDigits(pack)} tok vs reading the ${saved.files} file(s) it covers whole ≈ ` +
     `${groupDigits(base)} tok (estimate).` +
-    savingsTurnNudge(delta)
+    turnNudge(delta)
   );
 }
 
