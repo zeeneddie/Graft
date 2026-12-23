@@ -94,8 +94,8 @@ export function setInputRate(usdPerMtok: number | null): void {
  * else in the footer is data the agent may use or ignore; this line directs the
  * agent's reply to its user, on behalf of the tool, about the tool. A host that
  * pipes graft into an autonomous coding loop inherits it in every agent's
- * context — found wiring graft into mq-devEngine, where 22 coding agents would
- * each have closed their reports with a tally nobody asked for. Opt-in rather
+ * context — with many coding agents in such a loop, each would close its
+ * report with a tally nobody asked for. Opt-in rather
  * than opt-out because forgetting an opt-out on one spawn puts the directive
  * back, while forgetting an opt-in only loses a tally line. */
 export function savingsTurnNudge(savedTokens: number): string {

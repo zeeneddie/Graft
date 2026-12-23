@@ -660,10 +660,12 @@ function resolveTraitMember(
  *
  * Leading dots are levels, not path segments: one dot is the current package,
  * each further dot climbs one more. A package resolves to its `__init__.py`.
- * Repo-root layouts match by exact id; a `src/`-style layout falls back to a
- * *unique* path-suffix match — non-unique keeps the module string rather than
- * picking one, and the import edge is emitted either way, so nothing is lost by
- * declining to guess.
+ * Repo-root layouts match by exact id. A `src/` layout (`src/pkg/…`, also below a
+ * subfolder) falls back to a *unique* match under a `src/` folder; nothing else
+ * does, because a same-named file elsewhere (`proj/celery.py`, a vendored
+ * `requests`) is not what the import means. A relative import resolves only where
+ * its dots point. Non-unique or no match keeps the module string, and the import
+ * edge is emitted either way, so nothing is lost by declining to guess.
  */
 function resolvePythonImport(
   spec: string,
@@ -689,8 +691,10 @@ function resolvePythonImport(
 
   const candidates = [`${modulePath}.py`, `${modulePath}/__init__.py`];
   for (const c of candidates) if (byId.has(c)) return c;
+  if (relative) return spec;
 
-  const suffixHits = pyFileIds.filter((id) => candidates.some((c) => id.endsWith("/" + c)));
+  const suffixHits = pyFileIds.filter((id) =>
+    candidates.some((c) => id === `src/${c}` || id.endsWith(`/src/${c}`)));
   if (suffixHits.length === 1) return suffixHits[0];
 
   return spec; // stdlib / third-party, or ambiguous — keep the module string

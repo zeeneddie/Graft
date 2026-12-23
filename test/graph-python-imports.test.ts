@@ -80,3 +80,32 @@ test("a stdlib module name never resolves to a repo file", () => {
   // A relative import of the same name is ours and still resolves.
   assert.equal(targetOf(nodes, "pkg/core.py", ".logging"), "pkg/logging.py");
 });
+
+test("a third-party name never resolves to a same-named repo file outside src/", () => {
+  // Django's `proj/celery.py` imports the real `celery`; a vendored copy is not ours.
+  const nodes = [f("proj/__init__.py"), f("proj/tasks.py"), f("proj/celery.py"),
+    f("vendor/x/requests/__init__.py"), f("tests/fixtures/proj/utils.py")];
+  assert.equal(targetOf(nodes, "proj/tasks.py", "celery"), "celery");
+  assert.equal(targetOf(nodes, "proj/celery.py", "celery"), "celery");
+  assert.equal(targetOf(nodes, "proj/tasks.py", "requests"), "requests");
+  assert.equal(targetOf(nodes, "proj/tasks.py", "utils"), "utils");
+});
+
+test("a relative import resolves only where it points, never by suffix", () => {
+  const nodes = [f("pkg/__init__.py"), f("pkg/a.py"), f("vendor/pkg/grid.py"), f("deep/x/grid.py"),
+    f("main.py")];
+  assert.equal(targetOf(nodes, "pkg/a.py", ".grid"), ".grid");
+  assert.equal(targetOf(nodes, "main.py", ".grid"), ".grid");
+});
+
+test("a src/ layout below a subfolder still resolves", () => {
+  const nodes = [f("backend/src/solver/__init__.py"), f("backend/src/solver/main.py"), f("backend/src/app.py")];
+  assert.equal(targetOf(nodes, "backend/src/app.py", "solver.main"), "backend/src/solver/main.py");
+});
+
+test("modules removed before 3.12, and `test`, count as stdlib", () => {
+  const nodes = [f("tools/parser.py"), f("x/test/__init__.py"), f("x/symbol.py"), f("app.py")];
+  for (const name of ["parser", "test", "symbol", "formatter", "binhex"]) {
+    assert.equal(targetOf(nodes, "app.py", name), name);
+  }
+});

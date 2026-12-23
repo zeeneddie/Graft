@@ -1,10 +1,12 @@
 /**
  * Top-level names of the Python standard library: `sys.stdlib_module_names` of
- * CPython 3.14.2, plus the modules removed in 3.12 and 3.13 so that code
- * written for an older Python still counts. An absolute import of one of these
+ * CPython 3.14.2, plus `test` (the regression-test package, not in that list)
+ * and the modules removed since 3.10, so that code written for an older Python
+ * still counts. An absolute import of one of these
  * names means the standard library, never a repo file that happens to share it.
  */
 export const PYTHON_STDLIB: ReadonlySet<string> = new Set([
+  "binhex", "formatter", "parser", "symbol", "test",
   "__future__", "_abc", "_aix_support", "_android_support", "_apple_support", "_ast",
   "_ast_unparse", "_asyncio", "_bisect", "_blake2", "_bz2", "_codecs", "_codecs_cn", "_codecs_hk",
   "_codecs_iso2022", "_codecs_jp", "_codecs_kr", "_codecs_tw", "_collections", "_collections_abc",
