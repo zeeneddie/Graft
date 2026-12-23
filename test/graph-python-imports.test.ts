@@ -68,3 +68,15 @@ test("TypeScript import resolution is untouched", () => {
   assert.equal(targetOf(nodes, "src/app.ts", "./util"), "src/util.ts");
   assert.equal(targetOf(nodes, "src/app.ts", "react"), "react");
 });
+
+test("a stdlib module name never resolves to a repo file", () => {
+  // `import logging` inside a package means the standard library (Python 3 has no
+  // implicit relative imports). A unique suffix match on `pkg/logging.py` would
+  // turn every such import into a confident edge to the wrong file.
+  const nodes = [f("pkg/__init__.py"), f("pkg/core.py"), f("pkg/logging.py"), f("types.py")];
+  assert.equal(targetOf(nodes, "pkg/core.py", "logging"), "logging");
+  assert.equal(targetOf(nodes, "pkg/core.py", "logging.handlers"), "logging.handlers");
+  assert.equal(targetOf(nodes, "pkg/core.py", "types"), "types");
+  // A relative import of the same name is ours and still resolves.
+  assert.equal(targetOf(nodes, "pkg/core.py", ".logging"), "pkg/logging.py");
+});

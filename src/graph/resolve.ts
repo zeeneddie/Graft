@@ -14,6 +14,7 @@
  */
 import { posix } from "node:path";
 import { toPosixPath } from "../util/paths.js";
+import { PYTHON_STDLIB } from "./python-stdlib.js";
 import type { EdgeV1, Kind, NodeV1, Relation } from "./types.js";
 import { languageOf, type RawEdge } from "./extract.js";
 import { genericLangOf } from "./generic.js";
@@ -680,6 +681,9 @@ function resolvePythonImport(
     const tail = relative[2].split(".").filter(Boolean).join("/");
     modulePath = tail ? posix.normalize(posix.join(dir, tail)) : dir;
   } else {
+    // Python 3 has no implicit relative imports: `import logging` in pkg/core.py
+    // is the standard library even when pkg/logging.py exists. Never an edge to it.
+    if (PYTHON_STDLIB.has(spec.split(".")[0])) return spec;
     modulePath = spec.split(".").join("/");
   }
 
