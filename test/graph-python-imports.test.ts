@@ -1,0 +1,70 @@
+/**
+ * Python import resolution.
+ *
+ * Python names a module, not a path, so neither shape reached the relative-path
+ * resolver: `solver.main` does not start with a dot, and `.grid` is dot-prefixed
+ * rather than a `./` path. Both were kept as raw module strings — measured on a
+ * 13-file project, 14 of 21 import edges pointed at names like `solver.main`
+ * while the node was `solver/main.py`, leaving the file-level import graph
+ * disconnected for every Python project.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { resolveEdges } from "../src/graph/resolve.js";
+import type { NodeV1 } from "../src/graph/types.js";
+
+function f(path: string): NodeV1 {
+  return {
+    id: path, name: path.split("/").pop()!, kind: "file", path, span: "L1-L1",
+    signature: null, exported: true, origin: "ast", body_hash: "h",
+    summary_state: "pending", summary: null, crux: null,
+  } as NodeV1;
+}
+
+const imp = (file: string, specifier: string) =>
+  ({ source: file, relation: "imports" as const, specifier, file });
+
+function targetOf(nodes: NodeV1[], file: string, specifier: string): string | undefined {
+  return resolveEdges(nodes, [imp(file, specifier)]).find((e) => e.relation === "imports")?.target;
+}
+
+const PKG = [f("solver/__init__.py"), f("solver/__main__.py"), f("solver/main.py"), f("solver/grid.py")];
+
+test("absolute dotted module resolves to its file node", () => {
+  assert.equal(targetOf(PKG, "solver/__main__.py", "solver.main"), "solver/main.py");
+});
+
+test("single-dot relative import resolves to a sibling module", () => {
+  assert.equal(targetOf(PKG, "solver/main.py", ".grid"), "solver/grid.py");
+});
+
+test("extra dots climb packages rather than becoming path segments", () => {
+  const nodes = [...PKG, f("solver/sub/__init__.py"), f("solver/sub/deep.py")];
+  assert.equal(targetOf(nodes, "solver/sub/deep.py", "..grid"), "solver/grid.py");
+});
+
+test("a package resolves to its __init__.py", () => {
+  assert.equal(targetOf(PKG, "solver/main.py", "."), "solver/__init__.py");
+  assert.equal(targetOf(PKG, "app.py", "solver"), "solver/__init__.py");
+});
+
+test("a src-style layout resolves by unique path suffix", () => {
+  const nodes = [f("src/solver/__init__.py"), f("src/solver/main.py"), f("src/app.py")];
+  assert.equal(targetOf(nodes, "src/app.py", "solver.main"), "src/solver/main.py");
+});
+
+test("an ambiguous suffix keeps the module string instead of picking one", () => {
+  const nodes = [f("a/solver/main.py"), f("b/solver/main.py"), f("app.py")];
+  assert.equal(targetOf(nodes, "app.py", "solver.main"), "solver.main");
+});
+
+test("stdlib and third-party imports stay module strings", () => {
+  assert.equal(targetOf(PKG, "solver/main.py", "os.path"), "os.path");
+  assert.equal(targetOf(PKG, "solver/main.py", "numpy"), "numpy");
+});
+
+test("TypeScript import resolution is untouched", () => {
+  const nodes = [f("src/app.ts"), f("src/util.ts")];
+  assert.equal(targetOf(nodes, "src/app.ts", "./util"), "src/util.ts");
+  assert.equal(targetOf(nodes, "src/app.ts", "react"), "react");
+});
